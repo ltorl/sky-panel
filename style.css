@@ -1,0 +1,200 @@
+/* Tuned for a ~15 x 9 cm (5:3, e.g. 800x480) landscape display. */
+:root {
+  --bg: #0b0f14;
+  --panel: rgba(11, 15, 20, 0.82);
+  --line: #1f2a36;
+  --fg: #e8eef5;
+  --mute: #8a9bb0;
+  --accent: #4fc3f7;
+  --plane: #ffca28;
+  font-size: clamp(10px, 2.6vmin, 22px);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  height: 100%;
+  margin: 0;
+  background: #000;
+  color: var(--fg);
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#app {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  height: 100vh;
+  height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+@media (orientation: portrait) {
+  #app { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+}
+
+#app.solo-radar, #app.solo-flight { grid-template-columns: 1fr; grid-template-rows: 1fr; }
+#app.solo-radar #flight-pane, #app.solo-flight #radar-pane { display: none; }
+
+.pane { position: relative; overflow: hidden; background: var(--bg); }
+#flight-pane { display: flex; flex-direction: column; }
+
+.map { position: absolute; inset: 0; background: var(--bg); }
+#flight-pane .map { position: relative; flex: 1 1 auto; min-height: 30%; }
+
+.leaflet-container { background: var(--bg); font: inherit; }
+.leaflet-control-attribution {
+  background: rgba(0, 0, 0, 0.45) !important;
+  color: #6b7a8c !important;
+  font-size: 0.55rem !important;
+  line-height: 1.4;
+}
+.leaflet-control-attribution a { color: #8a9bb0 !important; }
+
+/* Overlays */
+.chip {
+  position: absolute;
+  z-index: 1000;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0.25rem 0.7rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  pointer-events: none;
+}
+.chip span:last-child { font-weight: 500; color: var(--mute); letter-spacing: 0; font-variant-numeric: tabular-nums; }
+.tl { top: 0.5rem; left: 0.5rem; }
+.tr { top: 0.5rem; right: 0.5rem; }
+
+.dot { width: 0.55rem; height: 0.55rem; border-radius: 50%; display: inline-block; }
+.dot.live { background: var(--accent); box-shadow: 0 0 0.5rem var(--accent); }
+.dot.plane { background: var(--plane); box-shadow: 0 0 0.5rem var(--plane); }
+
+.pane-btns { position: absolute; z-index: 1000; display: flex; gap: 0.35rem; }
+.icon-btn {
+  width: 2.3rem;
+  height: 2.3rem;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--fg);
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0;
+}
+.icon-btn:active { background: #1c2733; }
+
+.frame-bar {
+  position: absolute;
+  z-index: 1000;
+  left: 0.5rem;
+  right: 0.5rem;
+  bottom: 1.4rem;
+  display: flex;
+  gap: 2px;
+  height: 0.35rem;
+  pointer-events: none;
+}
+.frame-bar i { flex: 1; background: rgba(255, 255, 255, 0.18); border-radius: 2px; }
+.frame-bar i.on { background: var(--accent); }
+.frame-bar i.past { background: rgba(79, 195, 247, 0.45); }
+
+/* User location marker */
+.me-marker {
+  width: 14px; height: 14px; border-radius: 50%;
+  background: #fff; border: 3px solid var(--accent);
+  box-shadow: 0 0 0 4px rgba(79, 195, 247, 0.25);
+}
+
+/* Aircraft markers */
+.ac-icon svg { width: 100%; height: 100%; display: block; overflow: visible; }
+.ac-icon path { fill: #7f8fa3; stroke: #0b0f14; stroke-width: 0.8; }
+.ac-icon.sel path { fill: var(--plane); filter: drop-shadow(0 0 3px rgba(255, 202, 40, 0.7)); }
+.ac-label {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--plane);
+  font-weight: 700;
+  font-size: 0.75rem;
+  padding: 1px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+  box-shadow: none;
+}
+.ac-label::before { display: none; }
+
+/* Flight info */
+.info {
+  flex: 0 0 auto;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+  padding: 0.55rem 0.75rem 0.35rem;
+  min-height: 46%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+#app.solo-flight .info { min-height: 34%; }
+.hidden { display: none !important; }
+
+.empty { color: var(--mute); font-size: 1.1rem; margin: auto; text-align: center; }
+
+.id-row { display: flex; gap: 0.6rem; align-items: center; }
+.photo {
+  width: 5.4rem; height: 3.6rem; object-fit: cover;
+  border-radius: 0.35rem; border: 1px solid var(--line); flex: none;
+}
+.id-text { min-width: 0; }
+.callsign { font-size: 2rem; font-weight: 800; letter-spacing: 0.02em; line-height: 1.05; display: flex; align-items: center; gap: 0.5rem; }
+.badge {
+  font-size: 0.65rem; font-weight: 800; letter-spacing: 0.08em;
+  color: #0b0f14; background: var(--plane);
+  padding: 0.15rem 0.45rem; border-radius: 0.3rem;
+  animation: pulse 1.6s ease-in-out infinite;
+}
+@keyframes pulse { 50% { opacity: 0.55; } }
+.sub { color: var(--mute); font-size: 0.95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.route { display: flex; align-items: center; gap: 0.5rem; margin: 0.35rem 0 0.1rem; }
+.ap { display: flex; flex-direction: column; min-width: 0; max-width: 38%; }
+.ap.right { text-align: right; }
+.ap b { font-size: 1.6rem; font-weight: 800; line-height: 1; }
+.ap small { color: var(--mute); font-size: 0.75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.route-line { flex: 1; height: 2px; background: linear-gradient(90deg, var(--line), var(--accent), var(--line)); position: relative; }
+.route-plane { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -55%); color: var(--plane); font-size: 1.1rem; }
+
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.4rem; margin-top: 0.4rem; }
+.stats div { background: #111821; border: 1px solid var(--line); border-radius: 0.4rem; padding: 0.25rem 0.4rem; min-width: 0; }
+.stats small { display: block; color: var(--mute); font-size: 0.62rem; letter-spacing: 0.08em; font-weight: 600; }
+.stats b { display: block; font-size: 1.05rem; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.status { color: #5d6c7e; font-size: 0.65rem; text-align: right; margin-top: 0.25rem; min-height: 0.8rem; }
+
+/* Settings */
+dialog {
+  background: #111821; color: var(--fg);
+  border: 1px solid var(--line); border-radius: 0.8rem;
+  padding: 1rem 1.2rem; width: min(26rem, 92vw);
+}
+dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+dialog h2 { margin: 0 0 0.6rem; font-size: 1.2rem; }
+dialog .row { display: flex; gap: 0.6rem; margin: 0.5rem 0; }
+dialog .row.end { justify-content: flex-end; margin-top: 0.9rem; }
+dialog label { flex: 1; display: flex; flex-direction: column; gap: 0.2rem; font-size: 0.8rem; color: var(--mute); }
+dialog input, dialog select, dialog button {
+  font: inherit; font-size: 0.95rem; color: var(--fg);
+  background: #0b0f14; border: 1px solid var(--line); border-radius: 0.4rem;
+  padding: 0.4rem 0.5rem;
+}
+dialog button { cursor: pointer; padding: 0.45rem 0.9rem; }
+dialog button.primary { background: var(--accent); color: #04121c; border-color: var(--accent); font-weight: 700; }
