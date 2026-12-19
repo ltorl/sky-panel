@@ -1,4 +1,4 @@
-const VERSION = 'sky-panel-v1';
+const VERSION = 'sky-panel-v2';
 const SHELL = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css',

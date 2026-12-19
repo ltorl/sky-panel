@@ -7,9 +7,10 @@ const ADSBDB = 'https://api.adsbdb.com/v0';
 const FRAME_MS = 550;          // radar frame step
 const HOLD_FRAMES = 4;         // extra ticks to hold on newest frame
 const RADAR_REFRESH = 5 * 60e3;
-const POLL_MS = 20e3;          // aircraft poll after a good response
-const RETRY_MS = 5e3;          // quick retry: the proxy's egress IPs are rate-limited individually
-const SLOW_RETRY_MS = 30e3;    // after many failures in a row
+const POLL_MS = 30e3;          // aircraft poll after a good response
+// adsb.lol rate-limits per IP, and the proxy egresses from many IPs, so a quick
+// retry often lands on one with quota left. Slow down if it keeps failing.
+const retryDelay = (n) => (n <= 6 ? 5e3 : n <= 20 ? 30e3 : 60e3);
 
 const $ = (s) => document.querySelector(s);
 const app = $('#app');
@@ -213,8 +214,8 @@ async function poll() {
     chooseSelected();
   } catch (e) {
     fails++;
-    backoff = fails > 12 ? SLOW_RETRY_MS : RETRY_MS;
-    setStatus(e.status === 429 ? 'Busy' : 'Network error', backoff);
+    backoff = retryDelay(fails);
+    setStatus(e.status === 429 ? 'Flight feed rate-limited' : 'Network error', backoff);
   }
   pollTimer = setTimeout(poll, backoff || POLL_MS);
 }
@@ -309,7 +310,7 @@ function renderSelected(now) {
     trail.setLatLngs([]);
     $('#flight-empty').textContent = lastOk
       ? `No aircraft in the air within ${fmtDist(settings.radius)}`
-      : 'Scanning the sky…';
+      : fails >= 6 ? 'Flight feed is busy — still trying…' : 'Scanning the sky…';
     return;
   }
   const pos = projected(a, now);
