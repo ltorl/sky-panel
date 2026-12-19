@@ -37,9 +37,6 @@ html, body {
   #app { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
 }
 
-#app.solo-radar, #app.solo-flight { grid-template-columns: 1fr; grid-template-rows: 1fr; }
-#app.solo-radar #flight-pane, #app.solo-flight #radar-pane { display: none; }
-
 .pane { position: relative; overflow: hidden; background: var(--bg); }
 #flight-pane { display: flex; flex-direction: column; }
 
@@ -56,28 +53,7 @@ html, body {
 .leaflet-control-attribution a { color: #8a9bb0 !important; }
 
 /* Overlays */
-.chip {
-  position: absolute;
-  z-index: 1000;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 0.25rem 0.7rem;
-  font-size: 0.85rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  pointer-events: none;
-}
-.chip span:last-child { font-weight: 500; color: var(--mute); letter-spacing: 0; font-variant-numeric: tabular-nums; }
-.tl { top: 0.5rem; left: 0.5rem; }
 .tr { top: 0.5rem; right: 0.5rem; }
-
-.dot { width: 0.55rem; height: 0.55rem; border-radius: 50%; display: inline-block; }
-.dot.live { background: var(--accent); box-shadow: 0 0 0.5rem var(--accent); }
-.dot.plane { background: var(--plane); box-shadow: 0 0 0.5rem var(--plane); }
 
 .pane-btns { position: absolute; z-index: 1000; display: flex; gap: 0.35rem; }
 .icon-btn {
@@ -94,20 +70,29 @@ html, body {
 }
 .icon-btn:active { background: #1c2733; }
 
+/* Radar timeline: every frame labelled, current one highlighted */
 .frame-bar {
   position: absolute;
-  z-index: 1000;
-  left: 0.5rem;
-  right: 0.5rem;
-  bottom: 1.4rem;
+  z-index: 900; /* below Leaflet's attribution control */
+  left: 0;
+  right: 0;
+  bottom: 0;
   display: flex;
   gap: 2px;
-  height: 0.35rem;
+  padding: 1.6rem 0.4rem 1.25rem;
+  background: linear-gradient(to top, rgba(11, 15, 20, 0.92) 55%, rgba(11, 15, 20, 0));
   pointer-events: none;
 }
-.frame-bar i { flex: 1; background: rgba(255, 255, 255, 0.18); border-radius: 2px; }
-.frame-bar i.on { background: var(--accent); }
-.frame-bar i.past { background: rgba(79, 195, 247, 0.45); }
+.frame-bar .f { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 1px; color: #6b7a8c; }
+.frame-bar .t { font-size: 0.62rem; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.frame-bar .o { font-size: 0.55rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.frame-bar i { display: block; width: 100%; height: 0.35rem; margin-top: 2px; background: rgba(255, 255, 255, 0.18); border-radius: 2px; }
+.frame-bar .past { color: #9fb3c8; }
+.frame-bar .past i { background: rgba(79, 195, 247, 0.45); }
+.frame-bar .on { color: #fff; }
+.frame-bar .on .t { color: var(--accent); }
+.frame-bar .on i { background: var(--accent); box-shadow: 0 0 6px rgba(79, 195, 247, 0.7); }
+.frame-bar .off { flex: 1; text-align: center; color: var(--mute); font-size: 0.8rem; }
 
 /* User location marker */
 .me-marker {
@@ -117,6 +102,7 @@ html, body {
 }
 
 /* Aircraft markers */
+.ac-icon > div { transition: transform 1.2s ease-out; will-change: transform; }
 .ac-icon svg { width: 100%; height: 100%; display: block; overflow: visible; }
 .ac-icon path { fill: #7f8fa3; stroke: #0b0f14; stroke-width: 0.8; }
 .ac-icon.sel path { fill: var(--plane); filter: drop-shadow(0 0 3px rgba(255, 202, 40, 0.7)); }
@@ -144,7 +130,6 @@ html, body {
   flex-direction: column;
   justify-content: space-between;
 }
-#app.solo-flight .info { min-height: 34%; }
 .hidden { display: none !important; }
 
 .empty { color: var(--mute); font-size: 1.1rem; margin: auto; text-align: center; }

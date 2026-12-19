@@ -67,8 +67,8 @@ const fmtDist = (nm) => {
 const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/{style}/MapServer/tile/{z}/{y}/{x}';
 const ATTR = 'Tiles &copy; Esri, HERE, Garmin, &copy; OSM contributors';
 
-function makeMap(el, zoom, extraAttr) {
-  const m = L.map(el, { zoomControl: false, attributionControl: true, minZoom: 3, maxZoom: 13 })
+function makeMap(el, zoom, extraAttr, opts) {
+  const m = L.map(el, Object.assign({ zoomControl: false, attributionControl: true, minZoom: 3, maxZoom: 13 }, opts))
     .setView([loc.lat, loc.lon], zoom);
   m.attributionControl.setPrefix(false);
   L.tileLayer(ESRI, { style: 'World_Dark_Gray_Base', maxNativeZoom: 16, attribution: ATTR + (extraAttr || '') }).addTo(m);
@@ -96,28 +96,27 @@ async function loadRadar() {
     const next = list.map((f) => {
       if (keep.has(f.time)) { const old = keep.get(f.time); keep.delete(f.time); return old; }
       const layer = L.tileLayer(`${data.host}${f.path}/256/{z}/{x}/{y}/2/1_1.png`, {
-        opacity: 0, maxNativeZoom: 7, maxZoom: 10, zIndex: 300,
+        opacity: 0, maxNativeZoom: 7, maxZoom: 10, zIndex: 300, updateWhenIdle: true, keepBuffer: 1,
       }).addTo(radarMap);
       return { time: f.time, layer };
     });
     keep.forEach((f) => radarMap.removeLayer(f.layer));
     frames = next;
     if (frameIdx >= frames.length) frameIdx = 0;
-    $('#radar-bar').innerHTML = frames.map(() => '<i></i>').join('');
+    const nowSec = Date.now() / 1000;
+    $('#radar-bar').innerHTML = frames.map((f) => {
+      const t = new Date(f.time * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]\.?M\.?/i, '');
+      const ago = Math.round((nowSec - f.time) / 60);
+      return `<div class="f"><span class="t">${t}</span><span class="o">${ago <= 5 ? 'now' : '−' + ago + 'm'}</span><i></i></div>`;
+    }).join('');
   } catch (e) {
-    $('#radar-time').textContent = 'offline';
+    if (!frames.length) $('#radar-bar').innerHTML = '<div class="off">Radar offline</div>';
   }
 }
 
 function showFrame(i) {
   frames.forEach((f, j) => f.layer.setOpacity(j === i ? 0.85 : 0));
-  const f = frames[i];
-  if (!f) return;
-  const d = new Date(f.time * 1000);
-  const ago = Math.round((Date.now() / 1000 - f.time) / 60);
-  const t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  $('#radar-time').textContent = ago <= 5 ? `${t} · now` : `${t} · −${ago}m`;
-  [...$('#radar-bar').children].forEach((el, j) => { el.className = j === i ? 'on' : j < i ? 'past' : ''; });
+  [...$('#radar-bar').children].forEach((el, j) => { el.className = 'f' + (j === i ? ' on' : j < i ? ' past' : ''); });
 }
 
 function tickRadar() {
@@ -133,7 +132,7 @@ setInterval(tickRadar, FRAME_MS);
 setInterval(loadRadar, RADAR_REFRESH);
 
 /* ================= FLIGHTS ================= */
-const flightMap = makeMap('flight-map', 9);
+const flightMap = makeMap('flight-map', 9, '', { zoomSnap: 0.25, zoomDelta: 0.5 });
 const flightMe = L.marker([loc.lat, loc.lon], { icon: meIcon, interactive: false }).addTo(flightMap);
 const rangeCircle = L.circle([loc.lat, loc.lon], {
   radius: settings.radius * 1852, color: '#4fc3f7', weight: 1, opacity: 0.35, fill: false, dashArray: '4 6', interactive: false,
@@ -147,7 +146,9 @@ const markers = new Map();  // hex -> L.marker
 const trails = new Map();   // hex -> [[lat,lon],...]
 let selected = null;        // hex
 let pinned = false;         // user tapped a plane
-let lastFit = null;
+let lastFit = 0;            // when the map last auto-framed the selected plane (0 = reframe now)
+let userTouchedAt = 0;      // pause auto-follow while someone pans/zooms by hand
+const BLEND_S = 2.5;        // seconds to ease out a position correction after fresh data
 let lastOk = 0, fails = 0, backoff = 0, pollTimer = null, source = '';
 
 function normAdsbLol(json) {
@@ -186,6 +187,16 @@ async function fetchAircraft() {
   return normAdsbLol(json);
 }
 
+/* Where we draw a plane: dead-reckoned, plus a correction that fades out so new
+   reports glide into place instead of snapping. */
+function displayPos(a, nowSec) {
+  const p = projected(a, nowSec);
+  if (!a.corr) return p;
+  const k = 1 - (nowSec - a.corrT) / BLEND_S;
+  if (k <= 0) { a.corr = null; return p; }
+  return [p[0] + a.corr[0] * k, p[1] + a.corr[1] * k];
+}
+
 /* Dead-reckon a position forward from its last report. */
 function projected(a, nowSec) {
   if (a.ground || !a.gs || a.track == null) return [a.lat, a.lon];
@@ -198,8 +209,15 @@ async function poll() {
   try {
     const list = await fetchAircraft();
     const next = new Map();
+    const nowSec = Date.now() / 1000;
     list.forEach((a) => {
       next.set(a.hex, a);
+      const prev = aircraft.get(a.hex);
+      if (prev) {
+        const was = displayPos(prev, nowSec), now = projected(a, nowSec);
+        const dLat = was[0] - now[0], dLon = was[1] - now[1];
+        if (Math.abs(dLat) < 0.2 && Math.abs(dLon) < 0.2) { a.corr = [dLat, dLon]; a.corrT = nowSec; }
+      }
       const tr = trails.get(a.hex) || [];
       const last = tr[tr.length - 1];
       if (!last || last[0] !== a.lat || last[1] !== a.lon) tr.push([a.lat, a.lon]);
@@ -237,7 +255,7 @@ function chooseSelected() {
     const [la, lo] = projected(cur, now);
     if (distNm(loc.lat, loc.lon, la, lo) < bestD * 1.15 + 0.3) best = selected;
   }
-  if (best !== selected) { selected = best; lastFit = null; }
+  if (best !== selected) { selected = best; lastFit = 0; }
 }
 
 function setStatus(msg, retryMs) {
@@ -263,11 +281,11 @@ function renderStatus() {
   el.textContent = s;
 }
 
-function iconFor(a, isSel) {
+function iconFor(rot, isSel) {
   const size = isSel ? 30 : 18;
   return L.divIcon({
     className: 'ac-icon' + (isSel ? ' sel' : ''),
-    html: `<div style="width:${size}px;height:${size}px;transform:rotate(${a.track || 0}deg)">${PLANE_SVG}</div>`,
+    html: `<div style="width:${size}px;height:${size}px;transform:rotate(${rot}deg)">${PLANE_SVG}</div>`,
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
   });
@@ -275,32 +293,57 @@ function iconFor(a, isSel) {
 
 function renderPlanes() {
   const now = Date.now() / 1000;
-  // remove stale markers
   markers.forEach((m, h) => { if (!aircraft.has(h)) { flightMap.removeLayer(m); markers.delete(h); } });
 
   aircraft.forEach((a, h) => {
-    const pos = projected(a, now);
     const isSel = h === selected;
     let m = markers.get(h);
-    const key = `${isSel}|${Math.round(a.track || 0)}`;
     if (!m) {
-      m = L.marker(pos, { icon: iconFor(a, isSel), zIndexOffset: isSel ? 1000 : 0 }).addTo(flightMap);
-      m.on('click', () => { selected = h; pinned = true; lastFit = null; renderPlanes(); });
-      m._key = key;
+      m = L.marker(displayPos(a, now), { icon: iconFor(a.track || 0, isSel), zIndexOffset: isSel ? 1000 : 0, keyboard: false }).addTo(flightMap);
+      m.on('click', () => { selected = h; pinned = true; lastFit = 0; userTouchedAt = 0; renderPlanes(); });
+      m._rot = a.track || 0;
+      m._sel = isSel;
       markers.set(h, m);
-    } else {
-      m.setLatLng(pos);
-      if (m._key !== key) { m.setIcon(iconFor(a, isSel)); m.setZIndexOffset(isSel ? 1000 : 0); m._key = key; }
+    } else if (m._sel !== isSel) {
+      m.setIcon(iconFor(m._rot, isSel));
+      m.setZIndexOffset(isSel ? 1000 : 0);
+      m._sel = isSel;
     }
     if (isSel && a.callsign) {
       if (!m.getTooltip()) m.bindTooltip(a.callsign, { permanent: true, direction: 'right', offset: [14, 0], className: 'ac-label' });
-      else m.setTooltipContent(a.callsign);
+      else if (m.getTooltip().getContent() !== a.callsign) m.setTooltipContent(a.callsign);
     } else if (m.getTooltip()) m.unbindTooltip();
   });
 
-  $('#flight-count').textContent = aircraft.size ? `${aircraft.size} nearby` : '';
   renderSelected(now);
 }
+
+/* Per-frame: move every marker to its current estimated position. */
+let frameNo = 0;
+function animate() {
+  const now = Date.now() / 1000;
+  const view = flightMap.getBounds().pad(0.2);
+  const all = ++frameNo % 30 === 0; // off-screen planes only need an occasional update
+  markers.forEach((m, h) => {
+    const a = aircraft.get(h);
+    if (!a) return;
+    const pos = displayPos(a, now);
+    if (!all && h !== selected && !view.contains(pos)) return;
+    m.setLatLng(pos);
+    if (a.track != null) {
+      const delta = ((a.track - m._rot + 540) % 360) - 180; // shortest way round
+      if (Math.abs(delta) > 0.5) {
+        m._rot += delta;
+        const el = m.getElement()?.firstElementChild;
+        if (el) el.style.transform = `rotate(${m._rot}deg)`;
+      }
+    }
+  });
+  const a = aircraft.get(selected);
+  if (a) trail.setLatLngs([...(trails.get(a.hex) || []), displayPos(a, now)]);
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
 
 function renderSelected(now) {
   const a = aircraft.get(selected);
@@ -313,11 +356,9 @@ function renderSelected(now) {
       : fails >= 6 ? 'Flight feed is busy — still trying…' : 'Scanning the sky…';
     return;
   }
-  const pos = projected(a, now);
+  const pos = displayPos(a, now);
   const d = distNm(loc.lat, loc.lon, pos[0], pos[1]);
   const b = bearing(loc.lat, loc.lon, pos[0], pos[1]);
-
-  trail.setLatLngs([...(trails.get(a.hex) || []), pos]);
 
   $('#f-callsign').textContent = a.callsign || a.reg || a.hex.toUpperCase();
   $('#f-badge').classList.toggle('hidden', d > 3);
@@ -327,17 +368,28 @@ function renderSelected(now) {
   $('#f-dist').textContent = `${fmtDist(d)} ${d < 0.3 ? '' : compass(b)}`.trim();
   $('#f-hdg').textContent = a.track == null ? '--' : `${Math.round(a.track)}° ${compass(a.track)}`;
 
-  // Fit map to you + the plane when the selection changes or it drifts off view.
-  const ll = L.latLng(pos);
-  const view = flightMap.getBounds().pad(-0.12);
-  if (!lastFit || !view.contains(ll)) {
-    const bounds = L.latLngBounds([[loc.lat, loc.lon], pos]);
-    flightMap.fitBounds(bounds, { padding: [40, 40], maxZoom: 11, animate: !!lastFit });
-    lastFit = Date.now();
-  }
-
+  followPlane(pos);
   lookup(a);
 }
+
+/* Keep you + the selected plane framed, gliding the map instead of jumping. */
+let flying = false;
+const FOLLOW_MAX_ZOOM = 11;
+function followPlane(pos) {
+  if (flying || Date.now() - userTouchedAt < 20e3) return;
+  const bounds = L.latLngBounds([[loc.lat, loc.lon], pos]);
+  const pad = L.point(60, 60);
+  const target = Math.min(FOLLOW_MAX_ZOOM, flightMap.getBoundsZoom(bounds, false, pad.multiplyBy(2)));
+  const offView = !flightMap.getBounds().pad(-0.12).contains(pos);
+  const canZoomIn = target - flightMap.getZoom() >= 1 && Date.now() - lastFit > 8e3;
+  if (lastFit && !offView && !canZoomIn) return;
+  flying = true;
+  flightMap.once('moveend', () => { flying = false; });
+  flightMap.flyToBounds(bounds, { padding: pad, maxZoom: FOLLOW_MAX_ZOOM, duration: 1.6, easeLinearity: 0.2 });
+  lastFit = Date.now();
+}
+['pointerdown', 'wheel', 'touchstart'].forEach((ev) =>
+  flightMap.getContainer().addEventListener(ev, () => { userTouchedAt = Date.now(); }, { passive: true }));
 
 /* ---------- route / aircraft lookups (adsbdb, cached) ---------- */
 const routeCache = new Map();
@@ -400,7 +452,7 @@ function applyLocation(lat, lon, known = true) {
   rangeCircle.setLatLng([lat, lon]);
   radarMap.setView([lat, lon], radarMap.getZoom());
   flightMap.setView([lat, lon], flightMap.getZoom());
-  aircraft = new Map(); trails.clear(); selected = null; lastFit = null;
+  aircraft = new Map(); trails.clear(); selected = null; lastFit = 0;
   poll();
 }
 
@@ -454,18 +506,8 @@ dlg.addEventListener('close', () => {
   else { shownFor = null; poll(); }
 });
 
-/* ---------- solo (expand) panes ---------- */
-document.querySelectorAll('[data-solo]').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const cls = 'solo-' + btn.dataset.solo;
-    const on = !app.classList.contains(cls);
-    app.classList.remove('solo-radar', 'solo-flight');
-    if (on) app.classList.add(cls);
-    document.querySelectorAll('[data-solo]').forEach((b) => { b.innerHTML = app.classList.contains('solo-' + b.dataset.solo) ? '&#x2921;' : '&#x2922;'; });
-    setTimeout(() => { radarMap.invalidateSize(); flightMap.invalidateSize(); lastFit = null; }, 50);
-  });
-});
-window.addEventListener('resize', () => { radarMap.invalidateSize(); flightMap.invalidateSize(); });
+/* ---------- resize ---------- */
+window.addEventListener('resize', () => { radarMap.invalidateSize(); flightMap.invalidateSize(); lastFit = 0; });
 
 /* ---------- keep screen awake ---------- */
 let wakeLock = null;

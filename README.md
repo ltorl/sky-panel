@@ -2,7 +2,7 @@
 
 A small installable web app (PWA) for a ~15 × 9 cm landscape screen (5:3, e.g. 800×480):
 
-- **Left:** a looping weather radar of the last ~2 hours around you (RainViewer).
+- **Left:** a looping weather radar of the last ~2 hours around you (RainViewer). Every frame's time and age is labelled along the bottom, and the frame showing is highlighted.
 - **Right:** the aircraft flying closest to you right now: callsign, airline, aircraft type, route, altitude, speed, distance and heading. It sits on a live map with every other plane in range.
 
 **Live:** https://ltorl.github.io/sky-panel/
@@ -10,7 +10,6 @@ A small installable web app (PWA) for a ~15 × 9 cm landscape screen (5:3, e.g. 
 ## Use
 
 - On first load it asks for your location. You can also set it with ⚙, or in the URL: `?lat=40.69&lon=-73.95&radius=25`.
-- ⤢ expands either half to the full screen; tap it again to go back to the split view.
 - Tap any plane on the map to follow it instead of the nearest one.
 - Install it ("Add to Home Screen" / "Install app") to run it full screen. It keeps the screen awake while it's open.
 
@@ -23,6 +22,6 @@ A small installable web app (PWA) for a ~15 × 9 cm landscape screen (5:3, e.g. 
 | Routes, aircraft & photos | [adsbdb](https://www.adsbdb.com) |
 | Base map | Esri World Dark Gray Canvas |
 
-Between position updates the planes are moved along by dead reckoning, so they keep moving smoothly.
+Between position updates the planes are moved along by dead reckoning and animated every frame. Fresh reports ease into place, and the map glides to keep you and the plane in view. It stops following for 20 seconds after you pan or zoom it yourself.
 
 No build step: it's plain HTML, CSS and JS, with Leaflet in `vendor/`.

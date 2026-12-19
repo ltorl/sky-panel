@@ -18,19 +18,13 @@
   <main id="app">
     <section class="pane" id="radar-pane">
       <div id="radar-map" class="map"></div>
-      <div class="chip tl"><span class="dot live"></span>RADAR <span id="radar-time">--</span></div>
-      <div class="pane-btns tr">
-        <button class="icon-btn" data-solo="radar" aria-label="Expand radar">&#x2922;</button>
-      </div>
       <div id="radar-bar" class="frame-bar"></div>
     </section>
 
     <section class="pane" id="flight-pane">
       <div id="flight-map" class="map"></div>
-      <div class="chip tl"><span class="dot plane"></span>OVERHEAD <span id="flight-count"></span></div>
       <div class="pane-btns tr">
         <button class="icon-btn" id="settings-btn" aria-label="Settings">&#x2699;</button>
-        <button class="icon-btn" data-solo="flight" aria-label="Expand flight">&#x2922;</button>
       </div>
       <div id="flight-info" class="info">
         <div class="empty" id="flight-empty">Scanning the sky&hellip;</div>
