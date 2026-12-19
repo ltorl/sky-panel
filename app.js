@@ -81,6 +81,87 @@ function makeMap(el, zoom, extraAttr, opts) {
 const meIcon = L.divIcon({ className: '', html: '<div class="me-marker"></div>', iconSize: [14, 14], iconAnchor: [7, 7] });
 
 /* ================= RADAR ================= */
+/* RainViewer only serves its "Universal Blue" palette now. Its published color
+   table maps every color back to a reflectivity (dBZ), so each tile is decoded and
+   repainted on our own ramp: none → blue → green → yellow → orange → red.
+   Colors run from -10 dBZ in 1 dBZ steps; the last two cover 65-74 and 75+ dBZ. */
+const UB_START = -10;
+const UB_COLORS = '63615914 66635a19 69665c1e 6c685d24 6f6b5f29 726e612e 75706234 78736439 7c75653e 7f786744 827b6949 857d6a4e 88806c54 8b826d59 8e856f5e 92887164 9e93756e aa9e7978 b6a97e82 c2b4828c cec08796 d2c48ba0 d6c88faa dacc93b4 ded097be 88ddeeff 6cd1ebff 51c5e8ff 36bae5ff 1baee2ff 00a3e0ff 009ad5ff 0091caff 0088bfff 007fb4ff 0077aaff 0070a3ff 00699cff 006295ff 005b8eff 005588ff 005180ff 004e78ff 004a70ff 004768ff ffee00ff ffe000ff ffd200ff ffc500ff ffb700ff ffaa00ff ff9f00ff ff9500ff ff8b00ff ff8100ff ff4400ff f23600ff e62800ff d91b00ff cd0d00ff c10000ff a80000ff 8f0000ff 760000ff 5d0000ff ffaaffff ff9fffff ff95ffff ff8bffff ff81ffff ff77ffff ff6cffff ff62ffff ff58ffff ff4effff ffffffff 00ff00ff'.split(' ');
+
+// dBZ anchors: [dBZ, r, g, b, alpha 0-1]. Below the first anchor shows nothing.
+const RAMP = [
+  [8, 40, 110, 220, 0.35],
+  [18, 45, 140, 240, 0.75],   // blue: light
+  [22, 35, 185, 80, 0.85],    // green: moderate
+  [32, 20, 140, 50, 0.88],
+  [36, 250, 225, 35, 0.9],    // yellow
+  [42, 250, 190, 25, 0.92],
+  [46, 255, 140, 20, 0.94],   // orange: heavy
+  [52, 250, 95, 15, 0.95],
+  [55, 230, 35, 25, 0.95],    // red: very heavy
+  [65, 165, 0, 30, 0.95],
+];
+const pack = (r, g, b, a) => ((a << 24) | (b << 16) | (g << 8) | r) >>> 0; // RGBA bytes as little-endian uint32
+
+function rampColor(dbz) {
+  if (dbz < RAMP[0][0]) return 0;
+  const last = RAMP[RAMP.length - 1];
+  if (dbz >= last[0]) return pack(last[1], last[2], last[3], Math.round(last[4] * 255));
+  let i = 0;
+  while (dbz >= RAMP[i + 1][0]) i++;
+  const a = RAMP[i], b = RAMP[i + 1], t = (dbz - a[0]) / (b[0] - a[0]);
+  const mix = (k) => Math.round(a[k] + (b[k] - a[k]) * t);
+  return pack(mix(1), mix(2), mix(3), Math.round((a[4] + (b[4] - a[4]) * t) * 255));
+}
+
+const UB = UB_COLORS.map((h, i) => {
+  const n = parseInt(h, 16);
+  return { r: n >>> 24, g: (n >>> 16) & 255, b: (n >>> 8) & 255, a: n & 255, dbz: i === UB_COLORS.length - 1 ? 75 : UB_START + i };
+});
+UB[UB.length - 2].dbz = 65; // white covers 65-74
+const recolorLUT = new Map(UB.map((c) => [pack(c.r, c.g, c.b, c.a), rampColor(c.dbz)]));
+
+function nearestRecolor(v) { // for any smoothed/unknown color: closest table entry
+  const r = v & 255, g = (v >>> 8) & 255, b = (v >>> 16) & 255, a = v >>> 24;
+  let best = null, bd = Infinity;
+  for (const c of UB) {
+    const d = (c.r - r) ** 2 + (c.g - g) ** 2 + (c.b - b) ** 2 + (c.a - a) ** 2;
+    if (d < bd) { bd = d; best = c; }
+  }
+  return rampColor(best.dbz);
+}
+
+function recolor(data) {
+  const px = new Uint32Array(data.buffer);
+  for (let i = 0; i < px.length; i++) {
+    const v = px[i];
+    if (v >>> 24 === 0) { px[i] = 0; continue; }
+    let o = recolorLUT.get(v);
+    if (o === undefined) { o = nearestRecolor(v); recolorLUT.set(v, o); }
+    px[i] = o;
+  }
+}
+
+const RadarLayer = L.GridLayer.extend({
+  createTile(coords, done) {
+    const tile = document.createElement('canvas');
+    tile.width = tile.height = 256;
+    fetch(L.Util.template(this.options.url, coords))
+      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(r.status))))
+      .then((b) => createImageBitmap(b))
+      .then((bmp) => {
+        const ctx = tile.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(bmp, 0, 0);
+        const img = ctx.getImageData(0, 0, 256, 256);
+        recolor(img.data);
+        ctx.putImageData(img, 0, 0);
+        done(null, tile);
+      })
+      .catch((e) => done(e, tile));
+    return tile;
+  },
+});
+
 const radarMap = makeMap('radar-map', 7, ' &copy; <a href="https://www.rainviewer.com/">RainViewer</a>');
 radarMap.setMaxZoom(10);
 const radarMe = L.marker([loc.lat, loc.lon], { icon: meIcon, interactive: false }).addTo(radarMap);
@@ -95,7 +176,8 @@ async function loadRadar() {
     const keep = new Map(frames.map((f) => [f.time, f]));
     const next = list.map((f) => {
       if (keep.has(f.time)) { const old = keep.get(f.time); keep.delete(f.time); return old; }
-      const layer = L.tileLayer(`${data.host}${f.path}/256/{z}/{x}/{y}/2/1_1.png`, {
+      const layer = new RadarLayer({
+        url: `${data.host}${f.path}/256/{z}/{x}/{y}/2/1_0.png`, // smoothed, snow drawn on the same scale
         opacity: 0, maxNativeZoom: 7, maxZoom: 10, zIndex: 300, updateWhenIdle: true, keepBuffer: 1,
       }).addTo(radarMap);
       return { time: f.time, layer };
@@ -115,7 +197,7 @@ async function loadRadar() {
 }
 
 function showFrame(i) {
-  frames.forEach((f, j) => f.layer.setOpacity(j === i ? 0.85 : 0));
+  frames.forEach((f, j) => f.layer.setOpacity(j === i ? 1 : 0));
   [...$('#radar-bar').children].forEach((el, j) => { el.className = 'f' + (j === i ? ' on' : j < i ? ' past' : ''); });
 }
 
