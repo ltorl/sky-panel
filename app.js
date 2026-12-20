@@ -152,17 +152,30 @@ async function decodeTile(url) {
   return createImageBitmap(img);
 }
 
-/* Request pacing. RainViewer allows 500 tile requests a minute (bursts of 300), and
-   the loop needs every frame of every tile, so requests go through one queue:
-   at most 6 at a time, about 4 a second after an initial burst, the frame on
-   screen first and then newest to oldest. */
+/* Request pacing. RainViewer allows 500 tile requests a minute per IP address (bursts
+   of 300), shared by every device and tab on the same network, and the loop needs
+   every frame of every tile. So requests go through one queue: at most 4 at a time,
+   about 3 a second after a small initial burst, the frame on screen first and then
+   newest to oldest. Its "slow down" reply has no CORS header, so the browser only
+   sees a network error: any failure pauses the whole queue for a while. */
 const tileQueue = [];
-let tilesInFlight = 0, tileTokens = 60, tokensAt = performance.now(), queueTimer = null;
+let tilesInFlight = 0, tileTokens = 30, tokensAt = performance.now(), queueTimer = null, pausedUntil = 0, pauseMs = 0;
+function pauseTiles() {
+  if (performance.now() < pausedUntil) return; // several failures at once count as one
+  pauseMs = Math.min(60e3, pauseMs ? pauseMs * 2 : 12e3);
+  pausedUntil = Math.max(pausedUntil, performance.now() + pauseMs);
+  tileTokens = 0;
+}
 function pumpTiles() {
   const now = performance.now();
-  tileTokens = Math.min(60, tileTokens + ((now - tokensAt) / 1000) * 4);
+  if (now < pausedUntil) {
+    clearTimeout(queueTimer);
+    queueTimer = setTimeout(() => { queueTimer = null; pumpTiles(); }, pausedUntil - now + 50);
+    return;
+  }
+  tileTokens = Math.min(30, tileTokens + ((now - tokensAt) / 1000) * 3);
   tokensAt = now;
-  while (tilesInFlight < 6 && tileTokens >= 1 && tileQueue.length) {
+  while (tilesInFlight < 4 && tileTokens >= 1 && tileQueue.length) {
     let best = 0;
     for (let i = 1; i < tileQueue.length; i++) if (tileQueue[i].prio() < tileQueue[best].prio()) best = i;
     const job = tileQueue.splice(best, 1)[0];
@@ -227,18 +240,21 @@ const RadarLayer = L.GridLayer.extend({
         },
         run: () => decodeTile(L.Util.template(f.url, { x, y, z: z - 1 }))
           .then((bmp) => {
+            pauseMs = 0; // requests are getting through again
             if (c._dead || !c._bmps.has(f.time)) return bmp && bmp.close();
             c._bmps.set(f.time, bmp);
             if (this._frameList[this._idx]?.time === f.time) this._draw(c);
             this._finish(c);
           })
-          .catch((e) => {
+          .catch(() => {
+            // Most likely rate-limited: back off everything, then try this frame again (no giving up).
             c._bmps.delete(f.time);
             this._finish(c);
+            pauseTiles();
+            if (c._dead) return;
             const n = (c._tries.get(f.time) || 0) + 1;
             c._tries.set(f.time, n);
-            if (n > 6 || c._dead) return;
-            const delay = e.status === 429 ? 30e3 : Math.min(60e3, 4e3 * n);
+            const delay = Math.min(90e3, 10e3 * n);
             c._retry.set(f.time, setTimeout(() => { c._retry.delete(f.time); this._load(c); }, delay));
           }),
       });
@@ -248,7 +264,15 @@ const RadarLayer = L.GridLayer.extend({
   },
   _draw(c) {
     const f = this._frameList[this._idx];
-    const bmp = f && c._bmps.get(f.time);
+    let bmp = f && c._bmps.get(f.time);
+    if (f && bmp == null) { // not loaded yet: show the nearest frame that is, rather than a hole
+      for (let k = 1; k < this._frameList.length && bmp == null; k++) {
+        for (const j of [this._idx - k, this._idx + k]) {
+          const b = this._frameList[j] && c._bmps.get(this._frameList[j].time);
+          if (b != null) { bmp = b; break; }
+        }
+      }
+    }
     const ctx = c.getContext('2d');
     ctx.clearRect(0, 0, TILE, TILE);
     if (bmp) ctx.drawImage(bmp, 0, 0);

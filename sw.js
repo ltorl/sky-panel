@@ -1,4 +1,4 @@
-const VERSION = 'sky-panel-v12';
+const VERSION = 'sky-panel-v13';
 const SHELL = [
   './', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css',
@@ -33,7 +33,7 @@ self.addEventListener('fetch', (e) => {
   // App shell: network first (so updates land), fall back to cache offline.
   if (url.origin === location.origin) {
     e.respondWith(
-      fetch(req)
+      fetch(req.url, { cache: 'no-cache' }) // always check for a newer version of the app
         .then((res) => { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); return res; })
         .catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || caches.match('index.html')))
     );
