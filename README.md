@@ -11,7 +11,7 @@ A small installable web app (PWA) for a ~15 × 9 cm landscape screen (5:3, e.g. 
 
 - It uses the device's location: allow location access the first time. The last fix is remembered, so it starts in the right place even before GPS answers.
 - To pin a location (or if the device has no GPS), put it in the URL: `?lat=40.69&lon=-73.95`. Optional: `&radius=50` (nautical miles, default 25) and `&units=metric`.
-- Nothing is selected at first. Tap a plane on the map or a row in the table to select it: it is highlighted in both, with its callsign and trail on the map, and the map follows it. Tap it again to deselect and return to your location.
+- Nothing is selected at first. Tap a plane on the map or a row in the table to select it: it is highlighted in both, with its callsign and trail on the map, and the map pans (without zooming) to keep it in view. Tap it again to deselect and return to your location.
 - Install it ("Add to Home Screen" / "Install app") to run it full screen. It keeps the screen awake while it's open.
 
 ## Data

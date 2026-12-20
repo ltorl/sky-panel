@@ -262,7 +262,6 @@ const rangeCircle = L.circle([loc.lat, loc.lon], {
   radius: settings.radius * 1852, color: '#4fc3f7', weight: 1, opacity: 0.35, fill: false, dashArray: '4 6', interactive: false,
 }).addTo(flightMap);
 const trail = L.polyline([], { color: '#ffca28', weight: 2, opacity: 0.6, interactive: false }).addTo(flightMap);
-const HOME_ZOOM = 9;
 
 const PLANE_SVG = '<svg viewBox="0 0 24 24"><path d="M12 2c.8 0 1.3.9 1.3 2v5l7.7 4.5v2l-7.7-2.4V18l2.2 1.6V21L12 20l-3.5 1v-1.4l2.2-1.6v-4.9L3 15.5v-2l7.7-4.5V4c0-1.1.5-2 1.3-2z"/></svg>';
 
@@ -371,11 +370,7 @@ function select(hex) {
   lastFit = 0;
   userTouchedAt = 0;
   trail.setLatLngs([]);
-  if (!selected) {
-    const home = () => { if (!selected) flightMap.setZoom(HOME_ZOOM, { animate: true }); };
-    flightMap.once('moveend', home);
-    flightMap.panTo([loc.lat, loc.lon], { animate: true, duration: 1.2 });
-  }
+  if (!selected) flightMap.panTo([loc.lat, loc.lon], { animate: true, duration: 1.2 });
   renderPlanes();
   renderTable();
 }
@@ -469,35 +464,22 @@ function animate() {
 }
 requestAnimationFrame(animate);
 
-/* Keep you + the selected plane framed. The map glides with a plain pan, and if the
-   zoom needs to change it does so afterwards in one animated step, which is far
-   lighter than a combined fly animation on a small device. */
+/* Keep the selected plane in view without ever changing the zoom: when it nears the
+   edge, glide the map over (to the midpoint between you and the plane if both fit,
+   otherwise to the plane). */
 let following = false;
-const FOLLOW_MAX_ZOOM = 11;
 function followPlane(pos) {
   if (following || Date.now() - userTouchedAt < 20e3) return;
-  const me = L.latLng(loc.lat, loc.lon), p = L.latLng(pos);
-  const bounds = L.latLngBounds([me, p]);
-  const fit = Math.min(FOLLOW_MAX_ZOOM, Math.floor(flightMap.getBoundsZoom(bounds, false, L.point(120, 120)) * 2) / 2);
-  const z = flightMap.getZoom();
-  const offView = !flightMap.getBounds().pad(-0.15).contains(p);
-  const zoomIn = fit - z >= 1 && Date.now() - lastFit > 10e3;
-  if (lastFit && !offView && !zoomIn) return;
-
-  const first = !lastFit;
+  const p = L.latLng(pos);
+  if (lastFit && flightMap.getBounds().pad(-0.15).contains(p)) return;
+  if (!lastFit && flightMap.getBounds().pad(-0.1).contains(p)) { lastFit = Date.now(); return; } // already visible
+  const bounds = L.latLngBounds([[loc.lat, loc.lon], p]);
+  const bothFit = flightMap.getBoundsZoom(bounds, false, L.point(80, 80)) >= flightMap.getZoom();
   following = true;
-  setTimeout(() => { following = false; }, 4000); // never get stuck if an animation is interrupted
+  setTimeout(() => { following = false; }, 3000); // never get stuck if an animation is interrupted
   lastFit = Date.now();
-  const center = bounds.getCenter();
-  const zoomTo = first || zoomIn || fit < z ? fit : z;
-  const doZoom = () => {
-    if (Math.abs(zoomTo - flightMap.getZoom()) < 0.01) { following = false; return; }
-    flightMap.once('zoomend', () => { following = false; });
-    flightMap.setZoom(zoomTo, { animate: true });
-  };
-  if (flightMap.getCenter().distanceTo(center) < 50) return doZoom();
-  flightMap.once('moveend', doZoom);
-  flightMap.panTo(center, { animate: true, duration: 1.8, easeLinearity: 0.35 });
+  flightMap.once('moveend', () => { following = false; });
+  flightMap.panTo(bothFit ? bounds.getCenter() : p, { animate: true, duration: 1.8, easeLinearity: 0.35 });
 }
 ['pointerdown', 'wheel', 'touchstart'].forEach((ev) =>
   flightMap.getContainer().addEventListener(ev, () => { userTouchedAt = Date.now(); }, { passive: true }));
