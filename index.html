@@ -23,9 +23,6 @@
 
     <section class="pane" id="flight-pane">
       <div id="flight-map" class="map"></div>
-      <div class="pane-btns tr">
-        <button class="icon-btn" id="settings-btn" aria-label="Settings">&#x2699;</button>
-      </div>
       <div id="flight-info" class="info">
         <div class="empty" id="flight-empty">Scanning the sky&hellip;</div>
         <div class="details hidden" id="flight-details">
@@ -52,37 +49,6 @@
       </div>
     </section>
   </main>
-
-  <dialog id="settings">
-    <form method="dialog">
-      <h2>Settings</h2>
-      <div class="row">
-        <label>Lat <input id="s-lat" type="number" step="any" inputmode="decimal"></label>
-        <label>Lon <input id="s-lon" type="number" step="any" inputmode="decimal"></label>
-      </div>
-      <button type="button" id="s-gps">Use my location</button>
-      <div class="row">
-        <label>Range
-          <select id="s-radius">
-            <option value="10">10 nm</option>
-            <option value="25">25 nm</option>
-            <option value="50">50 nm</option>
-            <option value="100">100 nm</option>
-          </select>
-        </label>
-        <label>Units
-          <select id="s-units">
-            <option value="imperial">ft / kt / mi</option>
-            <option value="metric">m / km/h / km</option>
-          </select>
-        </label>
-      </div>
-      <div class="row end">
-        <button value="cancel">Cancel</button>
-        <button value="save" id="s-save" class="primary">Save</button>
-      </div>
-    </form>
-  </dialog>
 
   <script src="vendor/leaflet/leaflet.js"></script>
   <script src="app.js"></script>

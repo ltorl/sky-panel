@@ -13,22 +13,16 @@ const POLL_MS = 30e3;          // aircraft poll after a good response
 const retryDelay = (n) => (n <= 6 ? 5e3 : n <= 20 ? 30e3 : 60e3);
 
 const $ = (s) => document.querySelector(s);
-const app = $('#app');
 
-/* ---------- settings ---------- */
-const settings = Object.assign(
-  { lat: null, lon: null, radius: 25, units: 'imperial' },
-  JSON.parse(localStorage.getItem('sky-settings') || '{}')
-);
+/* ---------- options (URL only: ?lat=&lon=&radius=&units=metric) ---------- */
 const qs = new URLSearchParams(location.search);
-if (qs.has('lat') && qs.has('lon')) {
-  settings.lat = +qs.get('lat');
-  settings.lon = +qs.get('lon');
-}
-if (qs.has('radius')) settings.radius = +qs.get('radius');
-const saveSettings = () => localStorage.setItem('sky-settings', JSON.stringify(settings));
-
-const loc = { lat: settings.lat ?? 39.5, lon: settings.lon ?? -98.35, known: settings.lat != null };
+const settings = {
+  radius: qs.has('radius') ? +qs.get('radius') : 25,
+  units: qs.get('units') === 'metric' ? 'metric' : 'imperial',
+};
+const urlLoc = qs.has('lat') && qs.has('lon') ? { lat: +qs.get('lat'), lon: +qs.get('lon') } : null;
+const savedLoc = JSON.parse(localStorage.getItem('sky-loc') || 'null'); // last GPS fix
+const loc = { lat: 39.5, lon: -98.35, known: false };
 
 /* ---------- geo helpers ---------- */
 const R_NM = 3440.065;
@@ -288,6 +282,7 @@ function projected(a, nowSec) {
 
 async function poll() {
   clearTimeout(pollTimer);
+  if (!loc.known) return;
   try {
     const list = await fetchAircraft();
     const next = new Map();
@@ -359,7 +354,7 @@ function renderStatus() {
     const left = Math.max(0, Math.round((+el.dataset.until - Date.now()) / 1000));
     s = `${el.dataset.msg} · retry in ${left}s` + (age != null ? ` · last ${age}s ago` : '');
   }
-  if (!loc.known) s = 'Location not set · tap ⚙ · ' + s;
+  if (!loc.known) s = 'Waiting for location access…';
   el.textContent = s;
 }
 
@@ -433,7 +428,7 @@ function renderSelected(now) {
   $('#flight-details').classList.toggle('hidden', !a);
   if (!a) {
     trail.setLatLngs([]);
-    $('#flight-empty').textContent = lastOk
+    $('#flight-empty').textContent = !loc.known ? 'Waiting for location…' : lastOk
       ? `No aircraft in the air within ${fmtDist(settings.radius)}`
       : fails >= 6 ? 'Flight feed is busy — still trying…' : 'Scanning the sky…';
     return;
@@ -538,55 +533,22 @@ function applyLocation(lat, lon, known = true) {
   poll();
 }
 
-function locate(save) {
+/* Use the device's location; only re-centre if it moved more than ~1 km. */
+function locate() {
   return new Promise((resolve) => {
     if (!navigator.geolocation) return resolve(false);
     navigator.geolocation.getCurrentPosition(
       (p) => {
-        const { latitude, longitude } = p.coords;
-        if (save) { settings.lat = +latitude.toFixed(4); settings.lon = +longitude.toFixed(4); saveSettings(); }
-        applyLocation(latitude, longitude, true);
+        const lat = +p.coords.latitude.toFixed(4), lon = +p.coords.longitude.toFixed(4);
+        localStorage.setItem('sky-loc', JSON.stringify({ lat, lon }));
+        if (!loc.known || distNm(loc.lat, loc.lon, lat, lon) > 0.5) applyLocation(lat, lon, true);
         resolve(true);
       },
       () => resolve(false),
-      { enableHighAccuracy: false, timeout: 15000, maximumAge: 10 * 60e3 }
+      { enableHighAccuracy: false, timeout: 20000, maximumAge: 10 * 60e3 }
     );
   });
 }
-
-/* ---------- settings dialog ---------- */
-const dlg = $('#settings');
-$('#settings-btn').addEventListener('click', () => {
-  $('#s-lat').value = loc.known ? loc.lat.toFixed(4) : '';
-  $('#s-lon').value = loc.known ? loc.lon.toFixed(4) : '';
-  $('#s-radius').value = String(settings.radius);
-  $('#s-units').value = settings.units;
-  dlg.showModal();
-});
-$('#s-gps').addEventListener('click', () => {
-  $('#s-gps').textContent = 'Locating…';
-  navigator.geolocation?.getCurrentPosition(
-    (p) => {
-      $('#s-lat').value = p.coords.latitude.toFixed(4);
-      $('#s-lon').value = p.coords.longitude.toFixed(4);
-      $('#s-gps').textContent = 'Use my location';
-    },
-    () => { $('#s-gps').textContent = 'Location unavailable'; },
-    { timeout: 15000 }
-  );
-});
-dlg.addEventListener('close', () => {
-  if (dlg.returnValue !== 'save') return;
-  const lat = parseFloat($('#s-lat').value), lon = parseFloat($('#s-lon').value);
-  settings.radius = +$('#s-radius').value;
-  settings.units = $('#s-units').value;
-  rangeCircle.setRadius(settings.radius * 1852);
-  const moved = isFinite(lat) && isFinite(lon) && (lat !== settings.lat || lon !== settings.lon);
-  if (isFinite(lat) && isFinite(lon)) { settings.lat = lat; settings.lon = lon; }
-  saveSettings();
-  if (moved || !loc.known) applyLocation(settings.lat ?? loc.lat, settings.lon ?? loc.lon, settings.lat != null);
-  else { shownFor = null; poll(); }
-});
 
 /* ---------- resize ---------- */
 window.addEventListener('resize', () => { radarMap.invalidateSize(); flightMap.invalidateSize(); lastFit = 0; });
@@ -604,10 +566,10 @@ keepAwake();
 /* ---------- start ---------- */
 setInterval(() => { renderPlanes(); renderStatus(); }, 500);
 
-if (qs.has('lat') && qs.has('lon')) applyLocation(settings.lat, settings.lon, true);
-else if (settings.lat != null) { applyLocation(settings.lat, settings.lon, true); }
+if (urlLoc) applyLocation(urlLoc.lat, urlLoc.lon, true);
 else {
-  locate(true).then((ok) => { if (!ok) $('#settings-btn').click(); });
+  if (savedLoc) applyLocation(savedLoc.lat, savedLoc.lon, true);
+  locate();
 }
 
 if ('serviceWorker' in navigator) {

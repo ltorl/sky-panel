@@ -9,7 +9,8 @@ A small installable web app (PWA) for a ~15 × 9 cm landscape screen (5:3, e.g. 
 
 ## Use
 
-- On first load it asks for your location. You can also set it with ⚙, or in the URL: `?lat=40.69&lon=-73.95&radius=25`.
+- It uses the device's location: allow location access the first time. The last fix is remembered, so it starts in the right place even before GPS answers.
+- To pin a location (or if the device has no GPS), put it in the URL: `?lat=40.69&lon=-73.95`. Optional: `&radius=50` (nautical miles, default 25) and `&units=metric`.
 - Tap any plane on the map to follow it instead of the nearest one.
 - Install it ("Add to Home Screen" / "Install app") to run it full screen. It keeps the screen awake while it's open.
 
