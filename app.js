@@ -261,13 +261,11 @@ const flightMe = L.marker([loc.lat, loc.lon], { icon: meIcon, interactive: false
 const rangeCircle = L.circle([loc.lat, loc.lon], {
   radius: settings.radius * 1852, color: '#4fc3f7', weight: 1, opacity: 0.35, fill: false, dashArray: '4 6', interactive: false,
 }).addTo(flightMap);
-const trail = L.polyline([], { color: '#ffca28', weight: 2, opacity: 0.6, interactive: false }).addTo(flightMap);
 
 const PLANE_SVG = '<svg viewBox="0 0 24 24"><path d="M12 2c.8 0 1.3.9 1.3 2v5l7.7 4.5v2l-7.7-2.4V18l2.2 1.6V21L12 20l-3.5 1v-1.4l2.2-1.6v-4.9L3 15.5v-2l7.7-4.5V4c0-1.1.5-2 1.3-2z"/></svg>';
 
 let aircraft = new Map();   // hex -> normalized aircraft
 const markers = new Map();  // hex -> L.marker
-const trails = new Map();   // hex -> [[lat,lon],...]
 let selected = null;        // hex
 let pinned = false;         // user tapped a plane
 let lastFit = 0;            // when the map last auto-framed the selected plane (0 = reframe now)
@@ -343,13 +341,7 @@ async function poll() {
         const dLat = was[0] - now[0], dLon = was[1] - now[1];
         if (Math.abs(dLat) < 0.2 && Math.abs(dLon) < 0.2) { a.corr = [dLat, dLon]; a.corrT = nowSec; }
       }
-      const tr = trails.get(a.hex) || [];
-      const last = tr[tr.length - 1];
-      if (!last || last[0] !== a.lat || last[1] !== a.lon) tr.push([a.lat, a.lon]);
-      if (tr.length > 40) tr.shift();
-      trails.set(a.hex, tr);
     });
-    [...trails.keys()].forEach((h) => { if (!next.has(h)) trails.delete(h); });
     aircraft = next;
     lastOk = Date.now();
     fails = 0;
@@ -408,10 +400,10 @@ function renderStatus() {
   el.textContent = s;
 }
 
-function iconFor(rot, isSel) {
-  const size = isSel ? 30 : 18;
+function iconFor(rot) {
+  const size = 22;
   return L.divIcon({
-    className: 'ac-icon' + (isSel ? ' sel' : ''),
+    className: 'ac-icon',
     html: `<div style="width:${size}px;height:${size}px;transform:rotate(${rot}deg)">${PLANE_SVG}</div>`,
     iconSize: [size, size],
     iconAnchor: [size / 2, size / 2],
@@ -423,28 +415,15 @@ function renderPlanes() {
   markers.forEach((m, h) => { if (!aircraft.has(h)) { flightMap.removeLayer(m); markers.delete(h); } });
 
   aircraft.forEach((a, h) => {
-    const isSel = h === selected;
-    let m = markers.get(h);
-    if (!m) {
-      m = L.marker(displayPos(a, now), { icon: iconFor(a.track || 0, isSel), zIndexOffset: isSel ? 1000 : 0, keyboard: false }).addTo(flightMap);
-      m.on('click', () => { selected = h; pinned = true; lastFit = 0; userTouchedAt = 0; renderPlanes(); });
-      m._rot = a.track || 0;
-      m._sel = isSel;
-      markers.set(h, m);
-    } else if (m._sel !== isSel) {
-      m.setIcon(iconFor(m._rot, isSel));
-      m.setZIndexOffset(isSel ? 1000 : 0);
-      m._sel = isSel;
-    }
-    if (isSel && a.callsign) {
-      if (!m.getTooltip()) m.bindTooltip(a.callsign, { permanent: true, direction: 'right', offset: [14, 0], className: 'ac-label' });
-      else if (m.getTooltip().getContent() !== a.callsign) m.setTooltipContent(a.callsign);
-    } else if (m.getTooltip()) m.unbindTooltip();
+    if (markers.has(h)) return;
+    const m = L.marker(displayPos(a, now), { icon: iconFor(a.track || 0), keyboard: false }).addTo(flightMap);
+    m.on('click', () => { selected = h; pinned = true; lastFit = 0; userTouchedAt = 0; renderPlanes(); });
+    m._rot = a.track || 0;
+    markers.set(h, m);
   });
 
   const sel = aircraft.get(selected);
   if (sel) followPlane(displayPos(sel, now));
-  else trail.setLatLngs([]);
 }
 
 /* Per-frame: move every marker to its current estimated position. */
@@ -468,8 +447,6 @@ function animate() {
       }
     }
   });
-  const a = aircraft.get(selected);
-  if (a && frameNo % 15 === 0) trail.setLatLngs([...(trails.get(a.hex) || []), displayPos(a, now)]);
   requestAnimationFrame(animate);
 }
 requestAnimationFrame(animate);
@@ -561,8 +538,7 @@ function renderTable() {
     const spd = a.gs == null ? '--' : fmt(m ? a.gs * 1.852 : a.gs);
     const dv = m ? d * 1.852 : d * 1.15078;
     const dist = dv < 10 ? dv.toFixed(1) : fmt(dv);
-    const cls = [a.hex === selected ? 'sel' : '', d <= 3 ? 'over' : ''].join(' ').trim();
-    return `<tr class="${cls}" data-hex="${esc(a.hex)}">
+    return `<tr data-hex="${esc(a.hex)}">
       <td class="cs">${d <= 3 ? '<span class="plane">✈</span>' : ''}${esc(a.callsign || a.reg || a.hex.toUpperCase())}</td>
       <td class="rt">${routeTxt}</td>
       <td class="ty">${esc(a.type || '—')}</td>
@@ -604,7 +580,7 @@ function applyLocation(lat, lon, known = true) {
   rangeCircle.setLatLng([lat, lon]);
   radarMap.setView([lat, lon], radarMap.getZoom());
   flightMap.setView([lat, lon], flightMap.getZoom());
-  aircraft = new Map(); trails.clear(); selected = null; pinned = false; lastFit = 0;
+  aircraft = new Map(); selected = null; pinned = false; lastFit = 0;
   renderTable();
   poll();
 }

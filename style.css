@@ -88,20 +88,7 @@ html, body {
 /* Aircraft markers */
 .ac-icon > div { transition: transform 1.2s ease-out; }
 .ac-icon svg { width: 100%; height: 100%; display: block; overflow: visible; }
-.ac-icon path { fill: #7f8fa3; stroke: #0b0f14; stroke-width: 0.8; }
-.ac-icon.sel path { fill: var(--plane); filter: drop-shadow(0 0 3px rgba(255, 202, 40, 0.7)); }
-.ac-label {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  color: var(--plane);
-  font-weight: 700;
-  font-size: 0.75rem;
-  padding: 1px 5px;
-  border-radius: 4px;
-  white-space: nowrap;
-  box-shadow: none;
-}
-.ac-label::before { display: none; }
+.ac-icon path { fill: var(--plane); stroke: #0b0f14; stroke-width: 0.8; }
 
 /* Flight table */
 .table-wrap { flex: 1 1 auto; overflow: hidden; position: relative; }
@@ -134,9 +121,6 @@ html, body {
 .flights .down { color: #ef9a5a; font-size: 0.6rem; margin-left: 0.15rem; vertical-align: 0.15em; }
 .flights .plane { color: var(--plane); margin-right: 0.25rem; }
 .flights tbody tr { cursor: pointer; }
-.flights tr.over td { background: rgba(255, 202, 40, 0.1) !important; }
-.flights tr.sel td { background: rgba(255, 202, 40, 0.2) !important; }
-.flights tr.sel td.cs { color: var(--plane); }
 
 .hidden { display: none !important; }
 .empty { position: absolute; inset: 1.6rem 0 0; display: grid; place-items: center; color: var(--mute); font-size: 1.1rem; text-align: center; padding: 0 1rem; }

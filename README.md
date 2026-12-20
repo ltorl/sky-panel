@@ -3,7 +3,7 @@
 A small installable web app (PWA) for a ~15 × 9 cm landscape screen (5:3, e.g. 800×480):
 
 - **Left:** a looping weather radar of the last ~2 hours around you (RainViewer). Every frame's time and age is labelled along the bottom, and the frame showing is highlighted. Rain and snow are shaded by intensity: blue (light) → green → yellow → orange → red (very heavy). Each tile is decoded back to reflectivity (dBZ) using RainViewer's color table, then repainted on that scale.
-- **Right:** a live map of the planes around you, with a table below it, nearest first: flight, route (e.g. JFK → DFW), aircraft type, altitude (▲ climbing / ▼ descending), speed, and distance with direction. The map follows the nearest plane (highlighted in both). Anything within about 3 nm is marked ✈ as overhead.
+- **Right:** a live map of the planes around you, with a table below it, nearest first: flight, route (e.g. JFK → DFW), aircraft type, altitude (▲ climbing / ▼ descending), speed, and distance with direction. All planes are drawn in yellow, and the map keeps the nearest one in view. Anything within about 3 nm is marked ✈ as overhead.
 
 **Live:** https://ltorl.github.io/sky-panel/
 
