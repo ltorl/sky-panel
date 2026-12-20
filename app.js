@@ -154,12 +154,12 @@ async function decodeTile(url) {
 
 /* Request pacing. RainViewer allows 500 tile requests a minute per IP address (bursts
    of 300), shared by every device and tab on the same network, and the loop needs
-   every frame of every tile. So requests go through one queue: at most 4 at a time,
-   about 3 a second after a small initial burst, the frame on screen first and then
-   newest to oldest. Its "slow down" reply has no CORS header, so the browser only
+   every frame of every tile. So requests go through one queue: at most 6 at a time,
+   about 6 a second after an initial burst of 100, newest frame first (for every
+   tile on screen) and then back in time. Its "slow down" reply has no CORS header, so the browser only
    sees a network error: any failure pauses the whole queue for a while. */
 const tileQueue = [];
-let tilesInFlight = 0, tileTokens = 30, tokensAt = performance.now(), queueTimer = null, pausedUntil = 0, pauseMs = 0;
+let tilesInFlight = 0, tileTokens = 100, tokensAt = performance.now(), queueTimer = null, pausedUntil = 0, pauseMs = 0;
 function pauseTiles() {
   if (performance.now() < pausedUntil) return; // several failures at once count as one
   pauseMs = Math.min(60e3, pauseMs ? pauseMs * 2 : 12e3);
@@ -173,9 +173,9 @@ function pumpTiles() {
     queueTimer = setTimeout(() => { queueTimer = null; pumpTiles(); }, pausedUntil - now + 50);
     return;
   }
-  tileTokens = Math.min(30, tileTokens + ((now - tokensAt) / 1000) * 3);
+  tileTokens = Math.min(100, tileTokens + ((now - tokensAt) / 1000) * 6); // ~360/min
   tokensAt = now;
-  while (tilesInFlight < 4 && tileTokens >= 1 && tileQueue.length) {
+  while (tilesInFlight < 6 && tileTokens >= 1 && tileQueue.length) {
     let best = 0;
     for (let i = 1; i < tileQueue.length; i++) if (tileQueue[i].prio() < tileQueue[best].prio()) best = i;
     const job = tileQueue.splice(best, 1)[0];
@@ -236,7 +236,9 @@ const RadarLayer = L.GridLayer.extend({
         cancelled: () => c._dead || !this._frameList.some((g) => g.time === f.time),
         prio: () => {
           const i = this._frameList.findIndex((g) => g.time === f.time);
-          return i === this._idx ? -1 : this._frameList.length - i; // on screen first, then newest
+          const key = `${x}:${y}:${z}`;
+          const onScreen = this._tiles?.[key]?.current;
+          return (this._frameList.length - i) * 2 + (onScreen ? 0 : 100); // newest first, on-screen first
         },
         run: () => decodeTile(L.Util.template(f.url, { x, y, z: z - 1 }))
           .then((bmp) => {
@@ -262,6 +264,11 @@ const RadarLayer = L.GridLayer.extend({
     pumpTiles();
     if (!this._frameList.length) this._draw(c);
   },
+  // For each frame: is it loaded (or known empty) for every tile currently on screen?
+  playable() {
+    const tiles = Object.values(this._tiles || {}).filter((t) => t.current);
+    return this._frameList.map((f) => tiles.every((t) => t.el._bmps.get(f.time) != null));
+  },
   _draw(c) {
     const f = this._frameList[this._idx];
     let bmp = f && c._bmps.get(f.time);
@@ -283,7 +290,7 @@ const radarMap = makeMap('radar-map', 7, ' &copy; <a href="https://www.rainviewe
 radarMap.setMaxZoom(10);
 const radarMe = L.marker([loc.lat, loc.lon], { icon: meIcon, interactive: false }).addTo(radarMap);
 let frames = [];          // [{time, url}]
-const radarLayer = new RadarLayer({ tileSize: TILE, maxNativeZoom: 8, maxZoom: 10, zIndex: 300, keepBuffer: 1 }).addTo(radarMap);
+const radarLayer = new RadarLayer({ tileSize: TILE, maxNativeZoom: 8, maxZoom: 10, zIndex: 300, keepBuffer: 0 }).addTo(radarMap);
 let frameIdx = 0, holdLeft = 0;
 
 async function loadRadar() {
@@ -306,17 +313,29 @@ async function loadRadar() {
   }
 }
 
-function showFrame(i) {
+function showFrame(i, ready = radarLayer.playable()) {
   radarLayer.setFrame(i);
-  [...$('#radar-bar').children].forEach((el, j) => { el.className = 'f' + (j === i ? ' on' : j < i ? ' past' : ''); });
+  [...$('#radar-bar').children].forEach((el, j) => {
+    el.className = 'f' + (j === i ? ' on' : j < i ? ' past' : '') + (ready[j] ? '' : ' wait');
+  });
 }
 
+/* Step to the next frame that every tile on screen has, so no square ever freezes or
+   shows a different time than its neighbours while the rest are still loading. */
 function tickRadar() {
   if (!frames.length) return;
-  if (frameIdx === frames.length - 1 && holdLeft > 0) { holdLeft--; return; }
-  frameIdx = (frameIdx + 1) % frames.length;
-  if (frameIdx === frames.length - 1) holdLeft = HOLD_FRAMES;
-  showFrame(frameIdx);
+  const ready = radarLayer.playable();
+  const last = ready.lastIndexOf(true);
+  if (last < 0) return showFrame(frameIdx, ready);
+  if (frameIdx === last && holdLeft > 0 && ready[frameIdx]) { holdLeft--; return showFrame(frameIdx, ready); }
+  let next = frameIdx;
+  for (let k = 1; k <= frames.length; k++) {
+    const j = (frameIdx + k) % frames.length;
+    if (ready[j]) { next = j; break; }
+  }
+  frameIdx = next;
+  if (frameIdx === last) holdLeft = HOLD_FRAMES;
+  showFrame(frameIdx, ready);
 }
 
 loadRadar().then(() => { frameIdx = frames.length - 1; holdLeft = HOLD_FRAMES; showFrame(frameIdx); });

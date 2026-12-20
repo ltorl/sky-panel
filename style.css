@@ -73,6 +73,7 @@ html, body {
 .frame-bar .on { color: #fff; }
 .frame-bar .on .t { color: var(--accent); }
 .frame-bar .on i { background: var(--accent); box-shadow: 0 0 6px rgba(79, 195, 247, 0.7); }
+.frame-bar .wait { opacity: 0.35; } /* still loading */
 .frame-bar .off { flex: 1; text-align: center; color: var(--mute); font-size: 0.8rem; }
 
 /* User location marker */
