@@ -22,31 +22,17 @@
     </section>
 
     <section class="pane" id="flight-pane">
-      <div id="flight-map" class="map"></div>
-      <div id="flight-info" class="info">
+      <div class="table-wrap">
+        <table class="flights">
+          <colgroup><col class="c-cs"><col class="c-rt"><col class="c-ty"><col class="c-alt"><col class="c-spd"><col class="c-dist"></colgroup>
+          <thead>
+            <tr><th>Flight</th><th>Route</th><th>Type</th><th class="num" id="h-alt">Alt ft</th><th class="num" id="h-spd">Kt</th><th class="num" id="h-dist">Mi</th></tr>
+          </thead>
+          <tbody id="flight-rows"></tbody>
+        </table>
         <div class="empty" id="flight-empty">Scanning the sky&hellip;</div>
-        <div class="details hidden" id="flight-details">
-          <div class="id-row">
-            <img id="f-photo" class="photo hidden" alt="">
-            <div class="id-text">
-              <div class="callsign"><span id="f-callsign">--</span><span id="f-badge" class="badge hidden">OVERHEAD</span></div>
-              <div class="sub" id="f-sub">--</div>
-            </div>
-          </div>
-          <div class="route hidden" id="f-route">
-            <div class="ap"><b id="f-from">---</b><small id="f-from-city"></small></div>
-            <div class="route-line"><span class="route-plane">&#x2708;</span></div>
-            <div class="ap right"><b id="f-to">---</b><small id="f-to-city"></small></div>
-          </div>
-          <div class="stats">
-            <div><small>ALT</small><b id="f-alt">--</b></div>
-            <div><small>SPEED</small><b id="f-spd">--</b></div>
-            <div><small>DIST</small><b id="f-dist">--</b></div>
-            <div><small>HDG</small><b id="f-hdg">--</b></div>
-          </div>
-        </div>
-        <div class="status" id="flight-status"></div>
       </div>
+      <div class="status" id="flight-status"></div>
     </section>
   </main>
 

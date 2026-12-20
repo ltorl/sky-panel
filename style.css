@@ -41,7 +41,6 @@ html, body {
 #flight-pane { display: flex; flex-direction: column; }
 
 .map { position: absolute; inset: 0; background: var(--bg); }
-#flight-pane .map { position: relative; flex: 1 1 auto; min-height: 30%; }
 
 .leaflet-container { background: var(--bg); font: inherit; }
 .leaflet-control-attribution {
@@ -83,66 +82,41 @@ html, body {
   box-shadow: 0 0 0 4px rgba(79, 195, 247, 0.25);
 }
 
-/* Aircraft markers */
-.ac-icon > div { transition: transform 1.2s ease-out; }
-.ac-icon svg { width: 100%; height: 100%; display: block; overflow: visible; }
-.ac-icon path { fill: #7f8fa3; stroke: #0b0f14; stroke-width: 0.8; }
-.ac-icon.sel path { fill: var(--plane); filter: drop-shadow(0 0 3px rgba(255, 202, 40, 0.7)); }
-.ac-label {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  color: var(--plane);
-  font-weight: 700;
-  font-size: 0.75rem;
-  padding: 1px 5px;
-  border-radius: 4px;
-  white-space: nowrap;
-  box-shadow: none;
+/* Flight table */
+.table-wrap { flex: 1 1 auto; overflow: hidden; position: relative; }
+.flights { width: 100%; border-collapse: collapse; table-layout: fixed; font-variant-numeric: tabular-nums; }
+.flights col.c-cs { width: 25%; }
+.flights col.c-rt { width: 23%; }
+.flights col.c-ty { width: 12%; }
+.flights col.c-alt { width: 15.5%; }
+.flights col.c-spd { width: 10%; }
+.flights col.c-dist { width: 14.5%; }
+.flights th {
+  text-align: left; font-size: 0.62rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--mute); padding: 0.55rem 0.35rem 0.35rem; border-bottom: 1px solid var(--line); background: var(--bg);
 }
-.ac-label::before { display: none; }
+.flights td {
+  font-size: 1.05rem; padding: 0.32rem 0.35rem; border-bottom: 1px solid #141c26;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.flights th:first-child, .flights td:first-child { padding-left: 0.6rem; }
+.flights th:last-child, .flights td:last-child { padding-right: 0.6rem; }
+.flights .num { text-align: right; }
+.flights tbody tr:nth-child(even) td { background: #0e141b; }
+.flights td.cs { font-weight: 800; letter-spacing: 0.02em; }
+.flights td.rt { font-weight: 600; }
+.flights td.ty { color: var(--mute); }
+.flights td small { color: var(--mute); font-size: 0.68rem; margin-left: 0.2rem; }
+.flights .arr { color: var(--accent); margin: 0 0.12rem; }
+.flights .dim { color: #4a5868; }
+.flights .up { color: #66bb6a; font-size: 0.6rem; margin-left: 0.15rem; vertical-align: 0.15em; }
+.flights .down { color: #ef9a5a; font-size: 0.6rem; margin-left: 0.15rem; vertical-align: 0.15em; }
+.flights .plane { color: var(--plane); margin-right: 0.25rem; }
+.flights tr.near td { background: rgba(255, 202, 40, 0.1) !important; }
+.flights tr.near td.cs { color: var(--plane); }
+.flights tr.over td { background: rgba(255, 202, 40, 0.18) !important; }
 
-/* Flight info */
-.info {
-  flex: 0 0 auto;
-  background: var(--bg);
-  border-top: 1px solid var(--line);
-  padding: 0.55rem 0.75rem 0.35rem;
-  min-height: 46%;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-}
 .hidden { display: none !important; }
+.empty { position: absolute; inset: 2.2rem 0 0; display: grid; place-items: center; color: var(--mute); font-size: 1.1rem; text-align: center; padding: 0 1rem; }
 
-.empty { color: var(--mute); font-size: 1.1rem; margin: auto; text-align: center; }
-
-.id-row { display: flex; gap: 0.6rem; align-items: center; }
-.photo {
-  width: 5.4rem; height: 3.6rem; object-fit: cover;
-  border-radius: 0.35rem; border: 1px solid var(--line); flex: none;
-}
-.id-text { min-width: 0; }
-.callsign { font-size: 2rem; font-weight: 800; letter-spacing: 0.02em; line-height: 1.05; display: flex; align-items: center; gap: 0.5rem; }
-.badge {
-  font-size: 0.65rem; font-weight: 800; letter-spacing: 0.08em;
-  color: #0b0f14; background: var(--plane);
-  padding: 0.15rem 0.45rem; border-radius: 0.3rem;
-  animation: pulse 1.6s ease-in-out infinite;
-}
-@keyframes pulse { 50% { opacity: 0.55; } }
-.sub { color: var(--mute); font-size: 0.95rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-.route { display: flex; align-items: center; gap: 0.5rem; margin: 0.35rem 0 0.1rem; }
-.ap { display: flex; flex-direction: column; min-width: 0; max-width: 38%; }
-.ap.right { text-align: right; }
-.ap b { font-size: 1.6rem; font-weight: 800; line-height: 1; }
-.ap small { color: var(--mute); font-size: 0.75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.route-line { flex: 1; height: 2px; background: linear-gradient(90deg, var(--line), var(--accent), var(--line)); position: relative; }
-.route-plane { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -55%); color: var(--plane); font-size: 1.1rem; }
-
-.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.4rem; margin-top: 0.4rem; }
-.stats div { background: #111821; border: 1px solid var(--line); border-radius: 0.4rem; padding: 0.25rem 0.4rem; min-width: 0; }
-.stats small { display: block; color: var(--mute); font-size: 0.62rem; letter-spacing: 0.08em; font-weight: 600; }
-.stats b { display: block; font-size: 1.05rem; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-.status { color: #5d6c7e; font-size: 0.65rem; text-align: right; margin-top: 0.25rem; min-height: 0.8rem; }
+.status { flex: none; color: #5d6c7e; font-size: 0.65rem; text-align: right; padding: 0.25rem 0.6rem 0.3rem; border-top: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
