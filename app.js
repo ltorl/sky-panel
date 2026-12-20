@@ -136,30 +136,85 @@ function recolor(data) {
   }
 }
 
+const scratch = document.createElement('canvas');
+scratch.width = scratch.height = 256;
+const scratchCtx = scratch.getContext('2d', { willReadFrequently: true });
+
+async function decodeTile(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(res.status);
+  const src = await createImageBitmap(await res.blob());
+  scratchCtx.clearRect(0, 0, 256, 256);
+  scratchCtx.drawImage(src, 0, 0);
+  src.close();
+  const img = scratchCtx.getImageData(0, 0, 256, 256);
+  recolor(img.data);
+  return createImageBitmap(img);
+}
+
+/* A single layer for the whole loop: every tile is one canvas that keeps all the
+   frames as bitmaps and just redraws itself on each tick. Panning moves one layer
+   of canvases instead of one per frame. */
 const RadarLayer = L.GridLayer.extend({
+  initialize(opts) {
+    L.GridLayer.prototype.initialize.call(this, opts);
+    this._frameList = [];
+    this._idx = 0;
+    this.on('tileunload', (e) => e.tile._bmps?.forEach((b) => b && b.close()));
+  },
+  setFrames(list) { // [{time, url}]
+    this._frameList = list;
+    if (this._idx >= list.length) this._idx = Math.max(0, list.length - 1);
+    Object.values(this._tiles || {}).forEach((t) => this._load(t.el));
+  },
+  setFrame(i) {
+    this._idx = i;
+    Object.values(this._tiles || {}).forEach((t) => this._draw(t.el));
+  },
   createTile(coords, done) {
-    const tile = document.createElement('canvas');
-    tile.width = tile.height = 256;
-    fetch(L.Util.template(this.options.url, coords))
-      .then((r) => (r.ok ? r.blob() : Promise.reject(new Error(r.status))))
-      .then((b) => createImageBitmap(b))
-      .then((bmp) => {
-        const ctx = tile.getContext('2d', { willReadFrequently: true });
-        ctx.drawImage(bmp, 0, 0);
-        const img = ctx.getImageData(0, 0, 256, 256);
-        recolor(img.data);
-        ctx.putImageData(img, 0, 0);
-        done(null, tile);
-      })
-      .catch((e) => done(e, tile));
-    return tile;
+    const c = document.createElement('canvas');
+    c.width = c.height = 256;
+    c._coords = coords;
+    c._bmps = new Map();
+    c._done = done;
+    this._load(c);
+    return c;
+  },
+  _load(c) {
+    const want = new Set(this._frameList.map((f) => f.time));
+    c._bmps.forEach((b, t) => { if (!want.has(t)) { b && b.close(); c._bmps.delete(t); } });
+    let pending = 0;
+    // Tell Leaflet the tile is ready (only once, and never synchronously: it ignores that).
+    const finish = () => { const d = c._done; if (d) { c._done = null; setTimeout(() => d(null, c), 0); } };
+    this._frameList.forEach((f) => {
+      if (c._bmps.has(f.time)) return;
+      c._bmps.set(f.time, null);
+      pending++;
+      decodeTile(L.Util.template(f.url, c._coords))
+        .then((bmp) => {
+          if (!c._bmps.has(f.time)) return bmp.close();
+          c._bmps.set(f.time, bmp);
+          if (this._frameList[this._idx]?.time === f.time) { this._draw(c); finish(); } // show it as soon as the current frame is in
+        })
+        .catch(() => {})
+        .finally(() => { if (--pending === 0) finish(); });
+    });
+    if (!pending) { this._draw(c); if (this._frameList.length) finish(); }
+  },
+  _draw(c) {
+    const f = this._frameList[this._idx];
+    const bmp = f && c._bmps.get(f.time);
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, 256, 256);
+    if (bmp) ctx.drawImage(bmp, 0, 0);
   },
 });
 
 const radarMap = makeMap('radar-map', 7, ' &copy; <a href="https://www.rainviewer.com/">RainViewer</a>');
 radarMap.setMaxZoom(10);
 const radarMe = L.marker([loc.lat, loc.lon], { icon: meIcon, interactive: false }).addTo(radarMap);
-let frames = [];          // [{time, layer}]
+let frames = [];          // [{time, url}]
+const radarLayer = new RadarLayer({ maxNativeZoom: 7, maxZoom: 10, zIndex: 300, keepBuffer: 1 }).addTo(radarMap);
 let frameIdx = 0, holdLeft = 0;
 
 async function loadRadar() {
@@ -167,18 +222,10 @@ async function loadRadar() {
     const res = await fetch(RADAR_INDEX, { cache: 'no-store' });
     const data = await res.json();
     const list = (data.radar?.past || []).concat(data.radar?.nowcast || []);
-    const keep = new Map(frames.map((f) => [f.time, f]));
-    const next = list.map((f) => {
-      if (keep.has(f.time)) { const old = keep.get(f.time); keep.delete(f.time); return old; }
-      const layer = new RadarLayer({
-        url: `${data.host}${f.path}/256/{z}/{x}/{y}/2/1_0.png`, // smoothed, snow drawn on the same scale
-        opacity: 0, maxNativeZoom: 7, maxZoom: 10, zIndex: 300, updateWhenIdle: true, keepBuffer: 1,
-      }).addTo(radarMap);
-      return { time: f.time, layer };
-    });
-    keep.forEach((f) => radarMap.removeLayer(f.layer));
-    frames = next;
+    // smoothed, with snow drawn on the same scale as rain
+    frames = list.map((f) => ({ time: f.time, url: `${data.host}${f.path}/256/{z}/{x}/{y}/2/1_0.png` }));
     if (frameIdx >= frames.length) frameIdx = 0;
+    radarLayer.setFrames(frames);
     const nowSec = Date.now() / 1000;
     $('#radar-bar').innerHTML = frames.map((f) => {
       const t = new Date(f.time * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]\.?M\.?/i, '');
@@ -191,7 +238,7 @@ async function loadRadar() {
 }
 
 function showFrame(i) {
-  frames.forEach((f, j) => f.layer.setOpacity(j === i ? 1 : 0));
+  radarLayer.setFrame(i);
   [...$('#radar-bar').children].forEach((el, j) => { el.className = 'f' + (j === i ? ' on' : j < i ? ' past' : ''); });
 }
 
@@ -417,7 +464,7 @@ function animate() {
     }
   });
   const a = aircraft.get(selected);
-  if (a) trail.setLatLngs([...(trails.get(a.hex) || []), displayPos(a, now)]);
+  if (a && frameNo % 15 === 0) trail.setLatLngs([...(trails.get(a.hex) || []), displayPos(a, now)]);
   requestAnimationFrame(animate);
 }
 requestAnimationFrame(animate);
@@ -449,21 +496,35 @@ function renderSelected(now) {
   lookup(a);
 }
 
-/* Keep you + the selected plane framed, gliding the map instead of jumping. */
-let flying = false;
+/* Keep you + the selected plane framed. The map glides with a plain pan, and if the
+   zoom needs to change it does so afterwards in one animated step, which is far
+   lighter than a combined fly animation on a small device. */
+let following = false;
 const FOLLOW_MAX_ZOOM = 11;
 function followPlane(pos) {
-  if (flying || Date.now() - userTouchedAt < 20e3) return;
-  const bounds = L.latLngBounds([[loc.lat, loc.lon], pos]);
-  const pad = L.point(60, 60);
-  const target = Math.min(FOLLOW_MAX_ZOOM, flightMap.getBoundsZoom(bounds, false, pad.multiplyBy(2)));
-  const offView = !flightMap.getBounds().pad(-0.12).contains(pos);
-  const canZoomIn = target - flightMap.getZoom() >= 1 && Date.now() - lastFit > 8e3;
-  if (lastFit && !offView && !canZoomIn) return;
-  flying = true;
-  flightMap.once('moveend', () => { flying = false; });
-  flightMap.flyToBounds(bounds, { padding: pad, maxZoom: FOLLOW_MAX_ZOOM, duration: 1.6, easeLinearity: 0.2 });
+  if (following || Date.now() - userTouchedAt < 20e3) return;
+  const me = L.latLng(loc.lat, loc.lon), p = L.latLng(pos);
+  const bounds = L.latLngBounds([me, p]);
+  const fit = Math.min(FOLLOW_MAX_ZOOM, Math.floor(flightMap.getBoundsZoom(bounds, false, L.point(120, 120)) * 2) / 2);
+  const z = flightMap.getZoom();
+  const offView = !flightMap.getBounds().pad(-0.15).contains(p);
+  const zoomIn = fit - z >= 1 && Date.now() - lastFit > 10e3;
+  if (lastFit && !offView && !zoomIn) return;
+
+  const first = !lastFit;
+  following = true;
+  setTimeout(() => { following = false; }, 4000); // never get stuck if an animation is interrupted
   lastFit = Date.now();
+  const center = bounds.getCenter();
+  const zoomTo = first || zoomIn || fit < z ? fit : z;
+  const doZoom = () => {
+    if (Math.abs(zoomTo - flightMap.getZoom()) < 0.01) { following = false; return; }
+    flightMap.once('zoomend', () => { following = false; });
+    flightMap.setZoom(zoomTo, { animate: true });
+  };
+  if (flightMap.getCenter().distanceTo(center) < 50) return doZoom();
+  flightMap.once('moveend', doZoom);
+  flightMap.panTo(center, { animate: true, duration: 1.8, easeLinearity: 0.35 });
 }
 ['pointerdown', 'wheel', 'touchstart'].forEach((ev) =>
   flightMap.getContainer().addEventListener(ev, () => { userTouchedAt = Date.now(); }, { passive: true }));
