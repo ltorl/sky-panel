@@ -302,15 +302,25 @@ async function loadRadar() {
     frames = list.map((f) => ({ time: f.time, url: `${data.host}${f.path}/512/{z}/{x}/{y}/2/1_0.png` }));
     if (frameIdx >= frames.length) frameIdx = 0;
     radarLayer.setFrames(frames);
-    const nowSec = Date.now() / 1000;
     $('#radar-bar').innerHTML = frames.map((f) => {
       const t = new Date(f.time * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\s?[AP]M/i, '');
-      const ago = Math.round((nowSec - f.time) / 60);
-      return `<div class="f"><span class="t">${t}</span><span class="o">${ago <= 5 ? 'now' : '−' + ago + 'm'}</span><i></i></div>`;
+      return `<div class="f"><span class="t">${t}</span><span class="o"></span><i></i></div>`;
     }).join('');
+    updateAges();
   } catch (e) {
     if (!frames.length) $('#radar-bar').innerHTML = '<div class="off">Radar offline</div>';
   }
+}
+
+// "How long ago" under each frame, kept current every second (whole minutes, rounded down).
+function updateAges() {
+  const nowSec = Date.now() / 1000;
+  $('#radar-bar').querySelectorAll('.o').forEach((el, j) => {
+    if (!frames[j]) return;
+    const ago = Math.max(0, Math.floor((nowSec - frames[j].time) / 60));
+    const txt = ago === 0 ? 'now' : '−' + ago + 'm';
+    if (el.textContent !== txt) el.textContent = txt;
+  });
 }
 
 function showFrame(i, ready = radarLayer.playable()) {
@@ -341,6 +351,7 @@ function tickRadar() {
 loadRadar().then(() => { frameIdx = frames.length - 1; holdLeft = HOLD_FRAMES; showFrame(frameIdx); });
 setInterval(tickRadar, FRAME_MS);
 setInterval(loadRadar, RADAR_REFRESH);
+setInterval(updateAges, 1000);
 
 /* ================= FLIGHTS: map on top, table below ================= */
 const MAX_ROWS = 20;       // rows rendered (the pane shows as many as fit)
