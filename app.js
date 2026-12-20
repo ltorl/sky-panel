@@ -134,31 +134,60 @@ function recolor(data) {
   }
 }
 
+const TILE = 512; // RainViewer's 512 px tiles: a quarter of the requests for the same area
 const scratch = document.createElement('canvas');
-scratch.width = scratch.height = 256;
+scratch.width = scratch.height = TILE;
 const scratchCtx = scratch.getContext('2d', { willReadFrequently: true });
 
 async function decodeTile(url) {
   const res = await fetch(url);
-  if (!res.ok) throw new Error(res.status);
+  if (res.status === 404) return false; // no data for this tile
+  if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
   const src = await createImageBitmap(await res.blob());
-  scratchCtx.clearRect(0, 0, 256, 256);
-  scratchCtx.drawImage(src, 0, 0);
+  scratchCtx.clearRect(0, 0, TILE, TILE);
+  scratchCtx.drawImage(src, 0, 0, TILE, TILE);
   src.close();
-  const img = scratchCtx.getImageData(0, 0, 256, 256);
+  const img = scratchCtx.getImageData(0, 0, TILE, TILE);
   recolor(img.data);
   return createImageBitmap(img);
 }
 
+/* Request pacing. RainViewer allows 500 tile requests a minute (bursts of 300), and
+   the loop needs every frame of every tile, so requests go through one queue:
+   at most 6 at a time, about 4 a second after an initial burst, the frame on
+   screen first and then newest to oldest. */
+const tileQueue = [];
+let tilesInFlight = 0, tileTokens = 60, tokensAt = performance.now(), queueTimer = null;
+function pumpTiles() {
+  const now = performance.now();
+  tileTokens = Math.min(60, tileTokens + ((now - tokensAt) / 1000) * 4);
+  tokensAt = now;
+  while (tilesInFlight < 6 && tileTokens >= 1 && tileQueue.length) {
+    let best = 0;
+    for (let i = 1; i < tileQueue.length; i++) if (tileQueue[i].prio() < tileQueue[best].prio()) best = i;
+    const job = tileQueue.splice(best, 1)[0];
+    if (job.cancelled()) continue;
+    tileTokens--;
+    tilesInFlight++;
+    job.run().finally(() => { tilesInFlight--; pumpTiles(); });
+  }
+  if (tileQueue.length && !queueTimer) queueTimer = setTimeout(() => { queueTimer = null; pumpTiles(); }, 250);
+}
+
 /* A single layer for the whole loop: every tile is one canvas that keeps all the
    frames as bitmaps and just redraws itself on each tick. Panning moves one layer
-   of canvases instead of one per frame. */
+   of canvases instead of one per frame. A frame that fails to load is retried. */
 const RadarLayer = L.GridLayer.extend({
   initialize(opts) {
     L.GridLayer.prototype.initialize.call(this, opts);
     this._frameList = [];
     this._idx = 0;
-    this.on('tileunload', (e) => e.tile._bmps?.forEach((b) => b && b.close()));
+    this.on('tileunload', (e) => {
+      const c = e.tile;
+      c._dead = true;
+      c._bmps?.forEach((b) => b && b.close());
+      c._retry?.forEach((t) => clearTimeout(t));
+    });
   },
   setFrames(list) { // [{time, url}]
     this._frameList = list;
@@ -171,39 +200,57 @@ const RadarLayer = L.GridLayer.extend({
   },
   createTile(coords, done) {
     const c = document.createElement('canvas');
-    c.width = c.height = 256;
+    c.width = c.height = TILE;
     c._coords = coords;
-    c._bmps = new Map();
+    c._bmps = new Map();   // frame time -> ImageBitmap | null (loading) | false (no data)
+    c._tries = new Map();  // frame time -> failed attempts
+    c._retry = new Map();  // frame time -> retry timer
     c._done = done;
     this._load(c);
     return c;
   },
+  // Tell Leaflet the tile is ready once anything has come back (never synchronously: it ignores that).
+  _finish(c) { const d = c._done; if (d) { c._done = null; setTimeout(() => d(null, c), 0); } },
   _load(c) {
+    if (c._dead) return;
     const want = new Set(this._frameList.map((f) => f.time));
     c._bmps.forEach((b, t) => { if (!want.has(t)) { b && b.close(); c._bmps.delete(t); } });
-    let pending = 0;
-    // Tell Leaflet the tile is ready (only once, and never synchronously: it ignores that).
-    const finish = () => { const d = c._done; if (d) { c._done = null; setTimeout(() => d(null, c), 0); } };
+    const { x, y, z } = c._coords;
     this._frameList.forEach((f) => {
-      if (c._bmps.has(f.time)) return;
+      if (c._bmps.has(f.time) || c._retry.has(f.time)) return;
       c._bmps.set(f.time, null);
-      pending++;
-      decodeTile(L.Util.template(f.url, c._coords))
-        .then((bmp) => {
-          if (!c._bmps.has(f.time)) return bmp.close();
-          c._bmps.set(f.time, bmp);
-          if (this._frameList[this._idx]?.time === f.time) { this._draw(c); finish(); } // show it as soon as the current frame is in
-        })
-        .catch(() => {})
-        .finally(() => { if (--pending === 0) finish(); });
+      tileQueue.push({
+        cancelled: () => c._dead || !this._frameList.some((g) => g.time === f.time),
+        prio: () => {
+          const i = this._frameList.findIndex((g) => g.time === f.time);
+          return i === this._idx ? -1 : this._frameList.length - i; // on screen first, then newest
+        },
+        run: () => decodeTile(L.Util.template(f.url, { x, y, z: z - 1 }))
+          .then((bmp) => {
+            if (c._dead || !c._bmps.has(f.time)) return bmp && bmp.close();
+            c._bmps.set(f.time, bmp);
+            if (this._frameList[this._idx]?.time === f.time) this._draw(c);
+            this._finish(c);
+          })
+          .catch((e) => {
+            c._bmps.delete(f.time);
+            this._finish(c);
+            const n = (c._tries.get(f.time) || 0) + 1;
+            c._tries.set(f.time, n);
+            if (n > 6 || c._dead) return;
+            const delay = e.status === 429 ? 30e3 : Math.min(60e3, 4e3 * n);
+            c._retry.set(f.time, setTimeout(() => { c._retry.delete(f.time); this._load(c); }, delay));
+          }),
+      });
     });
-    if (!pending) { this._draw(c); if (this._frameList.length) finish(); }
+    pumpTiles();
+    if (!this._frameList.length) this._draw(c);
   },
   _draw(c) {
     const f = this._frameList[this._idx];
     const bmp = f && c._bmps.get(f.time);
     const ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, 256, 256);
+    ctx.clearRect(0, 0, TILE, TILE);
     if (bmp) ctx.drawImage(bmp, 0, 0);
   },
 });
@@ -212,7 +259,7 @@ const radarMap = makeMap('radar-map', 7, ' &copy; <a href="https://www.rainviewe
 radarMap.setMaxZoom(10);
 const radarMe = L.marker([loc.lat, loc.lon], { icon: meIcon, interactive: false }).addTo(radarMap);
 let frames = [];          // [{time, url}]
-const radarLayer = new RadarLayer({ maxNativeZoom: 7, maxZoom: 10, zIndex: 300, keepBuffer: 1 }).addTo(radarMap);
+const radarLayer = new RadarLayer({ tileSize: TILE, maxNativeZoom: 8, maxZoom: 10, zIndex: 300, keepBuffer: 1 }).addTo(radarMap);
 let frameIdx = 0, holdLeft = 0;
 
 async function loadRadar() {
@@ -221,7 +268,7 @@ async function loadRadar() {
     const data = await res.json();
     const list = (data.radar?.past || []).concat(data.radar?.nowcast || []);
     // smoothed, with snow drawn on the same scale as rain
-    frames = list.map((f) => ({ time: f.time, url: `${data.host}${f.path}/256/{z}/{x}/{y}/2/1_0.png` }));
+    frames = list.map((f) => ({ time: f.time, url: `${data.host}${f.path}/512/{z}/{x}/{y}/2/1_0.png` }));
     if (frameIdx >= frames.length) frameIdx = 0;
     radarLayer.setFrames(frames);
     const nowSec = Date.now() / 1000;
